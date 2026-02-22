@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LocalGroove - ローカル音楽プレーヤー</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jsmediatags/3.9.5/jsmediatags.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+    body { font-family: 'Inter', system-ui, sans-serif; }
+    .track-list::-webkit-scrollbar { width: 6px; }
+    .track-list::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+    #mini-visualizer { image-rendering: crisp-edges; }
+    .eq-slider-container { position: relative; height: 200px; width: 50px; }
+    .eq-slider { position: absolute; top: 50%; left: 50%; width: 200px; transform: translate(-50%, -50%) rotate(-90deg); accent-color: #a78bfa; }
+    .playlist-tags { scrollbar-width: none; }
+    .playlist-tags::-webkit-scrollbar { display: none; }
+    .help-scroll::-webkit-scrollbar { width: 6px; }
+    .help-scroll::-webkit-scrollbar-track { background: transparent; }
+    .help-scroll::-webkit-scrollbar-thumb { background: #64748b; border-radius: 3px; }
+    .help-scroll::-webkit-scrollbar-thumb:hover { background: #a5b4fc; }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 h-screen overflow-hidden flex flex-col">
+
+  <!-- Top Header -->
+  <div class="flex-shrink-0 p-6 border-b border-zinc-800 flex items-center justify-between bg-zinc-950 z-20">
+    <input id="search" type="text" placeholder="曲名で検索..." 
+           class="bg-zinc-800 border border-zinc-700 rounded-2xl px-5 py-3 w-96 focus:outline-none focus:border-violet-500"
+           onkeyup="filterTracks()">
+
+    <div class="flex items-center gap-4 bg-zinc-900 px-6 py-3 rounded-3xl">
+      <span class="text-sm font-medium text-zinc-400">曲数</span>
+      <div class="w-56 bg-zinc-800 h-2.5 rounded-full overflow-hidden">
+        <div id="song-gauge" class="h-full bg-violet-500 transition-all duration-300" style="width: 0%"></div>
+      </div>
+      <div id="song-count" class="font-mono text-sm font-semibold text-zinc-100 tabular-nums w-20 text-right">0 / 300</div>
+    </div>
+
+    <div class="flex items-center gap-4">
+      <button onclick="exportDB()" class="flex items-center gap-2 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-xl text-sm">
+        <i class="fa-solid fa-download"></i> JSONエクスポート
+      </button>
+      <label class="flex items-center gap-2 px-4 py-2 bg-violet-600 hover:bg-violet-500 rounded-xl text-sm cursor-pointer">
+        <i class="fa-solid fa-upload"></i> JSONインポート
+        <input type="file" id="importFile" accept=".json" class="hidden" onchange="importDB(event)">
+      </label>
+      <button onclick="fullReset()" class="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 rounded-xl text-sm font-medium">
+        <i class="fa-solid fa-trash"></i> フルリセット
+      </button>
+      <button onclick="showHelp()" class="flex items-center gap-2 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-xl text-sm">
+        <i class="fa-solid fa-question-circle"></i> このプレイヤーの説明
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Area -->
+  <div class="flex flex-1 overflow-hidden">
+    <div class="w-72 bg-zinc-900 border-r border-zinc-800 flex-shrink-0 flex flex-col">
+      <div class="p-6 flex-1 overflow-y-auto">
+        <div class="flex items-center gap-3 mb-8">
+          <i class="fa-solid fa-music text-3xl text-violet-500"></i>
+          <h1 class="text-2xl font-bold tracking-tighter">LocalGroove</h1>
+        </div>
+        <nav class="space-y-1">
+          <button onclick="showLibrary()" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-800 rounded-xl text-left font-medium">
+            <i class="fa-solid fa-house"></i> ライブラリ
+          </button>
+          <button onclick="showPlaylists()" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-800 rounded-xl text-left font-medium">
+            <i class="fa-solid fa-list-ul"></i> プレイリスト
+          </button>
+        </nav>
+        <div class="mt-10">
+          <div class="flex justify-between items-center mb-3 px-2">
+            <h3 class="text-sm font-semibold text-zinc-400">プレイリスト</h3>
+            <button onclick="createPlaylist()" class="text-violet-500 hover:text-violet-400"><i class="fa-solid fa-plus"></i></button>
+          </div>
+          <div id="playlist-list" class="space-y-1 text-sm"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex-1 flex flex-col overflow-hidden">
+      <div id="track-header" class="sticky top-0 z-10 bg-zinc-950 border-b border-zinc-800 px-6 py-4 flex-shrink-0"></div>
+      <div id="track-list" class="flex-1 overflow-auto p-6 pt-0 track-list"></div>
+    </div>
+  </div>
+
+  <!-- Bottom Player -->
+  <div class="h-28 bg-zinc-900 border-t border-zinc-800 flex items-center px-6 gap-8 flex-shrink-0">
+    <div onclick="showLargeArtwork()" class="flex items-center gap-4 w-72 cursor-pointer hover:bg-zinc-800 p-2 rounded-2xl transition">
+      <div id="now-artwork" class="w-12 h-12 bg-zinc-700 rounded-lg flex-shrink-0 overflow-hidden ring-1 ring-zinc-700">
+        <img id="now-art-img" src="" class="w-full h-full object-cover hidden" alt="album art">
+        <div id="now-art-default" class="w-full h-full flex items-center justify-center text-2xl">♪</div>
+      </div>
+      <div>
+        <div id="now-title" class="font-medium">曲を選択してください</div>
+        <div id="now-artist" class="text-xs text-zinc-400"></div>
+      </div>
+    </div>
+
+    <div class="flex-1 flex flex-col items-center gap-1">
+      <div class="flex items-center gap-6 text-xl">
+        <button onclick="toggleShuffle()" id="shuffle-btn"><i class="fa-solid fa-shuffle"></i></button>
+        <button onclick="prevTrack()"><i class="fa-solid fa-backward-step"></i></button>
+        <button onclick="togglePlay()" id="play-btn" class="w-10 h-10 bg-white text-zinc-900 rounded-full flex items-center justify-center text-2xl">
+          <i class="fa-solid fa-play"></i>
+        </button>
+        <button onclick="nextTrack()"><i class="fa-solid fa-forward-step"></i></button>
+        <button onclick="toggleRepeat()" id="repeat-btn"><i class="fa-solid fa-repeat"></i></button>
+      </div>
+      <div class="w-full max-w-md flex items-center gap-3 text-xs">
+        <span id="current-time">0:00</span>
+        <input type="range" id="progress" min="0" max="100" value="0" class="flex-1 accent-violet-500" oninput="seekTo(this.value)">
+        <span id="duration">0:00</span>
+      </div>
+    </div>
+
+    <div class="flex items-center">
+      <canvas id="mini-visualizer" width="220" height="60"></canvas>
+    </div>
+
+    <div class="flex items-center gap-4 w-72 justify-end">
+      <button onclick="toggleEQModal()" class="text-2xl px-3 py-2 hover:bg-zinc-800 rounded-2xl">
+        <i class="fa-solid fa-sliders"></i>
+      </button>
+      <div class="flex items-center gap-2">
+        <i class="fa-solid fa-volume-low"></i>
+        <input type="range" id="volume" min="0" max="100" value="80" class="accent-violet-500 w-24" onchange="setVolume(this.value)">
+      </div>
+    </div>
+  </div>
+
+  <!-- Large Artwork Modal -->
+  <div id="large-art-modal" class="hidden fixed inset-0 bg-black/90 flex items-center justify-center z-50" onclick="if(event.target === this) closeLargeArtwork()">
+    <div class="relative max-w-2xl w-full p-8" onclick="event.stopImmediatePropagation()">
+      <button onclick="closeLargeArtwork()" class="absolute top-4 right-4 text-white text-4xl hover:text-zinc-300">&times;</button>
+      <div class="bg-zinc-900 rounded-3xl p-8 text-center">
+        <img id="large-art-img" src="" class="mx-auto rounded-2xl shadow-2xl max-h-[70vh] object-contain" alt="large album art">
+        <div class="mt-8">
+          <div id="large-title" class="text-3xl font-bold"></div>
+          <div id="large-artist" class="text-zinc-400 mt-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- EQ Modal -->
+  <div id="eq-modal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+    <div class="bg-zinc-900 rounded-3xl w-full max-w-3xl p-10">
+      <div class="flex justify-between items-center mb-8">
+        <h2 class="text-3xl font-bold">イコライザー</h2>
+        <button onclick="toggleEQModal()" class="text-4xl leading-none text-zinc-400 hover:text-white">&times;</button>
+      </div>
+      <div class="flex justify-between items-end px-8 gap-8">
+        <div class="flex flex-col items-center gap-3"><div class="text-xs font-medium text-zinc-400">60Hz</div><div class="eq-slider-container"><input type="range" id="eq-60" min="-12" max="12" value="0" class="eq-slider" onchange="updateEQ(0,this.value)"></div><div class="text-sm font-semibold text-violet-300" id="val-60">0 dB</div></div>
+        <div class="flex flex-col items-center gap-3"><div class="text-xs font-medium text-zinc-400">250Hz</div><div class="eq-slider-container"><input type="range" id="eq-250" min="-12" max="12" value="0" class="eq-slider" onchange="updateEQ(1,this.value)"></div><div class="text-sm font-semibold text-violet-300" id="val-250">0 dB</div></div>
+        <div class="flex flex-col items-center gap-3"><div class="text-xs font-medium text-zinc-400">1kHz</div><div class="eq-slider-container"><input type="range" id="eq-1000" min="-12" max="12" value="0" class="eq-slider" onchange="updateEQ(2,this.value)"></div><div class="text-sm font-semibold text-violet-300" id="val-1000">0 dB</div></div>
+        <div class="flex flex-col items-center gap-3"><div class="text-xs font-medium text-zinc-400">4kHz</div><div class="eq-slider-container"><input type="range" id="eq-4000" min="-12" max="12" value="0" class="eq-slider" onchange="updateEQ(3,this.value)"></div><div class="text-sm font-semibold text-violet-300" id="val-4000">0 dB</div></div>
+        <div class="flex flex-col items-center gap-3"><div class="text-xs font-medium text-zinc-400">16kHz</div><div class="eq-slider-container"><input type="range" id="eq-16000" min="-12" max="12" value="0" class="eq-slider" onchange="updateEQ(4,this.value)"></div><div class="text-sm font-semibold text-violet-300" id="val-16000">0 dB</div></div>
+      </div>
+      <div class="text-center mt-10"><button onclick="toggleEQModal()" class="px-10 py-4 bg-zinc-800 hover:bg-zinc-700 rounded-2xl text-lg font-medium">閉じる</button></div>
+    </div>
+  </div>
+
+  <!-- Add to Playlist Modal -->
+  <div id="add-to-playlist-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+    <div class="bg-zinc-900 rounded-3xl w-96 p-6">
+      <h3 class="font-semibold text-lg mb-4">プレイリストに追加</h3>
+      <div id="playlist-options" class="max-h-80 overflow-auto text-sm"></div>
+      <button onclick="closeAddModal()" class="mt-6 w-full py-3 bg-zinc-800 hover:bg-zinc-700 rounded-2xl">キャンセル</button>
+    </div>
+  </div>
+
+  <!-- Help Modal -->
+  <div id="help-modal" class="hidden fixed inset-0 bg-black/90 flex items-center justify-center z-50" onclick="if(event.target === this) closeHelp()">
+    <div class="bg-zinc-900 rounded-3xl w-full max-w-4xl p-8 max-h-[88vh] flex flex-col" onclick="event.stopImmediatePropagation()">
+      <div class="flex justify-between items-center pb-6 border-b border-zinc-700">
+        <div class="flex items-center gap-4">
+          <div class="w-12 h-12 bg-gradient-to-br from-violet-500 to-fuchsia-500 rounded-2xl flex items-center justify-center text-3xl shadow-lg">♪</div>
+          <div>
+            <h2 class="text-3xl font-bold tracking-tight">LocalGroove</h2>
+            <p class="text-zinc-400 text-sm">ブラウザで完結する、あなただけの音楽プレーヤー</p>
+          </div>
+        </div>
+        <button onclick="closeHelp()" class="text-4xl leading-none text-zinc-400 hover:text-white transition-colors">&times;</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto help-scroll pr-2 mt-6 space-y-12 text-zinc-300">
+        
+        <div>
+          <p class="text-lg leading-relaxed">LocalGrooveは、ブラウザだけで動作する完全にローカル完結型の音楽プレーヤーです。<br>音楽ファイルはすべてあなたのブラウザ内に安全に保存され、インターネット接続は一切必要ありません。</p>
+        </div>
+
+        <div>
+          <h3 class="text-2xl font-semibold mb-6 flex items-center gap-3"><i class="fa-solid fa-gem text-violet-400"></i> 主な特徴</h3>
+          <div class="grid grid-cols-2 gap-4">
+            <div class="bg-zinc-800/50 border border-zinc-700 rounded-3xl p-6 hover:border-violet-500 transition-all group">
+              <i class="fa-solid fa-hard-drive text-3xl text-violet-400 mb-4"></i>
+              <div class="font-semibold text-lg mb-1">最大300曲まで保存</div>
+              <div class="text-sm text-zinc-400">ドラッグ＆ドロップで簡単に追加。300曲を超えると自動でブロックされます。</div>
+            </div>
+            <div class="bg-zinc-800/50 border border-zinc-700 rounded-3xl p-6 hover:border-violet-500 transition-all group">
+              <i class="fa-solid fa-tag text-3xl text-violet-400 mb-4"></i>
+              <div class="font-semibold text-lg mb-1">ID3タグ自動取得</div>
+              <div class="text-sm text-zinc-400">アルバムアート、アーティスト名、曲名を自動で読み込みます。</div>
+            </div>
+            <div class="bg-zinc-800/50 border border-zinc-700 rounded-3xl p-6 hover:border-violet-500 transition-all group">
+              <i class="fa-solid fa-sliders text-3xl text-violet-400 mb-4"></i>
+              <div class="font-semibold text-lg mb-1">5バンドイコライザー</div>
+              <div class="text-sm text-zinc-400">60Hz～16kHzまでリアルタイム調整可能。</div>
+            </div>
+            <div class="bg-zinc-800/50 border border-zinc-700 rounded-3xl p-6 hover:border-violet-500 transition-all group">
+              <i class="fa-solid fa-waveform-lines text-3xl text-violet-400 mb-4"></i>
+              <div class="font-semibold text-lg mb-1">リアルタイムビジュアライザー</div>
+              <div class="text-sm text-zinc-400">音楽に合わせて美しいバーが踊ります。</div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-2xl font-semibold mb-8 flex items-center gap-3"><i class="fa-solid fa-book-open text-violet-400"></i> ステップバイステップ 使い方ガイド</h3>
+          <div class="space-y-10">
+            <div class="flex gap-8">
+              <div class="flex-shrink-0 w-12 h-12 bg-gradient-to-br from-violet-500 to-indigo-500 text-white rounded-2xl flex items-center justify-center text-3xl font-bold shadow-lg">1</div>
+              <div class="flex-1">
+                <div class="font-semibold text-xl mb-3 flex items-center gap-2"><i class="fa-solid fa-cloud-arrow-up"></i> 曲を追加する</div>
+                <ul class="text-sm text-zinc-400 space-y-2 list-disc pl-6">
+                  <li>音声ファイル（MP3, FLAC, WAV, M4Aなど）をこのウィンドウのどこかにドラッグ＆ドロップしてください</li>
+                  <li>複数ファイルを同時に追加できます</li>
+                  <li>最大<strong>300曲</strong>まで保存可能。超えると警告が出ます</li>
+                </ul>
+                <p class="mt-3 text-xs text-emerald-400">★ Tips: フォルダごとドラッグ＆ドロップも可能です！</p>
+              </div>
+            </div>
+
+            <div class="flex gap-8">
+              <div class="flex-shrink-0 w-12 h-12 bg-gradient-to-br from-violet-500 to-indigo-500 text-white rounded-2xl flex items-center justify-center text-3xl font-bold shadow-lg">2</div>
+              <div class="flex-1">
+                <div class="font-semibold text-xl mb-3 flex items-center gap-2"><i class="fa-solid fa-magnifying-glass"></i> 曲を検索・編集する</div>
+                <ul class="text-sm text-zinc-400 space-y-2 list-disc pl-6">
+                  <li>ヘッダーの検索バーで曲名を入力すると即時フィルタリングされます</li>
+                  <li>各曲の右側にある鉛筆アイコンで曲名を編集できます</li>
+                  <li>ダウンロード・削除も同じメニューから操作可能です</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="flex gap-8">
+              <div class="flex-shrink-0 w-12 h-12 bg-gradient-to-br from-violet-500 to-indigo-500 text-white rounded-2xl flex items-center justify-center text-3xl font-bold shadow-lg">3</div>
+              <div class="flex-1">
+                <div class="font-semibold text-xl mb-3 flex items-center gap-2"><i class="fa-solid fa-list-ul"></i> プレイリストを作成・管理する</div>
+                <ul class="text-sm text-zinc-400 space-y-2 list-disc pl-6">
+                  <li>左サイドバーの「＋」ボタンで新しいプレイリストを作成</li>
+                  <li>曲の「⋯」メニュー → 「プレイリストに追加」で好きな曲を追加できます</li>
+                  <li>プレイリストをクリックすると専用画面に切り替わります</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="flex gap-8">
+              <div class="flex-shrink-0 w-12 h-12 bg-gradient-to-br from-violet-500 to-indigo-500 text-white rounded-2xl flex items-center justify-center text-3xl font-bold shadow-lg">4</div>
+              <div class="flex-1">
+                <div class="font-semibold text-xl mb-3 flex items-center gap-2"><i class="fa-solid fa-play"></i> 再生とコントロール</div>
+                <ul class="text-sm text-zinc-400 space-y-2 list-disc pl-6">
+                  <li>曲をクリックすると自動で再生されます</li>
+                  <li>ボトムバーで再生／一時停止・前後スキップ・シャッフル・リピートを操作できます</li>
+                  <li>プログレスバーをドラッグで任意の位置にシークできます</li>
+                  <li>アルバムアートをクリックすると大画面で表示されます</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="flex gap-8">
+              <div class="flex-shrink-0 w-12 h-12 bg-gradient-to-br from-violet-500 to-indigo-500 text-white rounded-2xl flex items-center justify-center text-3xl font-bold shadow-lg">5</div>
+              <div class="flex-1">
+                <div class="font-semibold text-xl mb-3 flex items-center gap-2"><i class="fa-solid fa-sliders"></i> 音質をカスタマイズする</div>
+                <ul class="text-sm text-zinc-400 space-y-2 list-disc pl-6">
+                  <li>右下のスライダーアイコンをクリックしてイコライザーを開きます</li>
+                  <li>60Hz / 250Hz / 1kHz / 4kHz / 16kHz の5バンドを -12dB 〜 +12dB で調整できます</li>
+                  <li>調整はリアルタイムで反映されます</li>
+                </ul>
+                <p class="mt-3 text-xs text-emerald-400">★ Tips: 低音を強調したいときは60Hzを+6dBくらいに上げてみてください。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- バックアップと復元 -->
+        <div>
+          <h3 class="text-2xl font-semibold mb-8 flex items-center gap-3"><i class="fa-solid fa-shield-halved text-violet-400"></i> バックアップと復元</h3>
+          
+          <div class="bg-gradient-to-br from-zinc-900 to-zinc-950 border border-violet-500/30 rounded-3xl p-8">
+            <div class="flex items-start gap-6">
+              <div class="text-5xl">📦</div>
+              <div class="flex-1">
+                <div class="text-xl font-semibold mb-4 text-violet-300">エクスポート（バックアップ作成）</div>
+                <ul class="space-y-3 text-sm">
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> ヘッダーの「JSONエクスポート」ボタンをクリック</li>
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> <strong>全曲の音声データそのもの</strong>（Base64形式）</li>
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> <strong>全プレイリスト</strong>の情報</li>
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> 曲名・アルバムアート・アーティスト情報などが含まれます</li>
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> すべてのデータが1つのJSONファイルに完全に格納されます</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="my-8 border-t border-zinc-700"></div>
+
+            <div class="flex items-start gap-6">
+              <div class="text-5xl">🔄</div>
+              <div class="flex-1">
+                <div class="text-xl font-semibold mb-4 text-violet-300">インポート（完全復元）</div>
+                <ul class="space-y-3 text-sm">
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> ヘッダーの「JSONインポート」ボタンからバックアップファイルを選択</li>
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> 現在のデータをすべて置き換えて<strong>100%完全復元</strong>されます</li>
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> 曲の順番やプレイリストの関連付けもそのまま保持されます</li>
+                  <li class="flex gap-3"><span class="text-violet-400">•</span> 別のPCやブラウザに移行する際に便利です</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-6 bg-zinc-900/70 border border-emerald-500/30 rounded-3xl p-6 text-sm">
+            <div class="flex items-center gap-3 text-emerald-400 mb-3">
+              <i class="fa-solid fa-arrow-down-to-bracket"></i>
+              <span class="font-semibold">さらに柔軟に使える機能</span>
+            </div>
+            <p>エクスポートしたファイルには曲の音声データ本体がすべて含まれているため、</p>
+            <ul class="mt-3 space-y-2 text-zinc-400">
+              <li>・必要な曲だけ個別にダウンロードできます（各曲のダウンロードボタン）</li>
+              <li>・プレイリストだけを別のライブラリに持ち込むことも可能です</li>
+              <li>・バックアップから一部のデータだけを選択して復元することもできます</li>
+            </ul>
+            <p class="mt-4 text-xs text-emerald-400">LocalGrooveは完全にローカルで、データを持ち運びやすい設計です。</p>
+          </div>
+        </div>
+
+        <!-- サンプルJSONダウンロード（普通の<a>タグ） -->
+        <div>
+          <h3 class="text-2xl font-semibold mb-8 flex items-center gap-3"><i class="fa-solid fa-file-export text-emerald-400"></i> サンプルJSONファイル</h3>
+          
+          <div class="bg-gradient-to-br from-emerald-900/30 to-zinc-900 border border-emerald-500/30 rounded-3xl p-8">
+            <div class="flex items-start gap-6">
+              <div class="text-5xl">📄</div>
+              <div class="flex-1">
+                <div class="text-xl font-semibold mb-4 text-emerald-300">初めての方へ – サンプルデータ</div>
+                <p class="text-zinc-300 mb-6 leading-relaxed">
+                  このプレイヤーと同じフォルダに置かれた<strong>sample.json</strong>をダウンロードできます。<br>
+                  このファイルを「JSONインポート」から読み込むと、すぐにテストデータでプレイヤーをお試しいただけます。
+                </p>
+                <a href="./sample.json" download="LocalGroove_Sample.json"
+                   class="inline-flex items-center gap-3 px-8 py-4 bg-emerald-600 hover:bg-emerald-500 rounded-2xl text-lg font-medium transition-all shadow-lg">
+                  <i class="fa-solid fa-download"></i>
+                  サンプルライブラリのJSONファイルをダウンロード
+                </a>
+                <p class="mt-6 text-xs text-emerald-400">
+                  ※ ダウンロード後、すぐに「JSONインポート」ボタンから選択してください。現在のデータはすべて置き換わります。
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-zinc-900 border border-amber-500/30 rounded-3xl p-8">
+          <h3 class="text-2xl font-semibold mb-4 flex items-center gap-3 text-amber-400"><i class="fa-solid fa-triangle-exclamation"></i> 注意事項</h3>
+          <ul class="space-y-3 text-sm">
+            <li class="flex gap-3"><span class="text-amber-400">•</span> データはブラウザのIndexedDBに保存されます。ブラウザのキャッシュを削除するとデータも消えます。</li>
+            <li class="flex gap-3"><span class="text-amber-400">•</span> 300曲を超える場合は「フルリセット」後に必要な曲だけ再追加してください。</li>
+            <li class="flex gap-3"><span class="text-amber-400">•</span> 大量の曲をインポートすると少し時間がかかります。Chrome / Edgeをおすすめします。</li>
+            <li class="flex gap-3"><span class="text-amber-400">•</span> すべての音楽データはあなたのPC内にのみ存在し、外部に送信されることはありません。</li>
+          </ul>
+
+          <div class="mt-6 bg-zinc-900 border border-amber-500/30 rounded-3xl p-6 text-sm">
+            <div class="flex items-center gap-3 text-amber-400 mb-3">
+              <i class="fa-solid fa-gauge-high"></i>
+              <span class="font-semibold">曲数ゲージが存在する理由</span>
+            </div>
+            <p class="leading-relaxed text-zinc-300">
+              LocalGrooveでは、ブラウザのタブがクラッシュするのを防止するため、<strong>JSONファイル1ファイルあたりの収録曲数に制限</strong>を設けています（最大300曲）。
+            </p>
+            <p class="mt-3 text-zinc-300">
+              ヘッダーに表示されている<strong>曲数ゲージ</strong>は、この制限に対して現在何曲保存されているかを視覚的に確認できるようにしたものです。
+            </p>
+            <div class="mt-5 pt-5 border-t border-zinc-700">
+              <p class="font-medium text-amber-300 mb-2">300曲を超える場合の対応方法</p>
+              <p class="text-zinc-400 text-xs leading-relaxed">
+                現在収録中の曲とプレイリストをすべて「JSONエクスポート」でバックアップした後、<br>
+                「フルリセット」でプレイヤーを完全に初期化してから、必要な曲を追加してください。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-center text-xs text-zinc-500 pt-8 border-t border-zinc-700">
+          LocalGroove v2.9 — サンプルJSON通常リンク版<br>
+          音楽を、もっと自由に、もっと安全に。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let db;
+    const DB_NAME = "LocalGrooveDB";
+    const DB_VERSION = 1;
+    const MAX_SONGS = 300;
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = e => {
+          db = e.target.result;
+          if (!db.objectStoreNames.contains("songs")) db.createObjectStore("songs", { keyPath: "id", autoIncrement: true });
+          if (!db.objectStoreNames.contains("playlists")) db.createObjectStore("playlists", { keyPath: "id", autoIncrement: true });
+        };
+        req.onsuccess = e => { db = e.target.result; resolve(); };
+        req.onerror = reject;
+      });
+    }
+
+    async function getAll(storeName) {
+      return new Promise(resolve => {
+        const tx = db.transaction(storeName, "readonly");
+        tx.objectStore(storeName).getAll().onsuccess = e => resolve(e.target.result);
+      });
+    }
+
+    async function addSong(file) {
+      const url = URL.createObjectURL(file);
+      const tempAudio = new Audio(url);
+      const duration = await new Promise(r => tempAudio.onloadedmetadata = () => r(tempAudio.duration));
+      URL.revokeObjectURL(url);
+
+      let albumArtBlob = null;
+      let artist = "";
+
+      await new Promise(resolve => {
+        jsmediatags.read(file, {
+          onSuccess: function(tag) {
+            const picture = tag.tags.picture;
+            if (picture) {
+              albumArtBlob = new Blob([new Uint8Array(picture.data)], { type: picture.format });
+            }
+            artist = tag.tags.artist || "";
+            resolve();
+          },
+          onError: function() { resolve(); }
+        });
+      });
+
+      const song = { 
+        fileName: file.name, 
+        displayName: file.name, 
+        blob: file, 
+        duration: Math.floor(duration), 
+        added: Date.now(),
+        albumArtBlob: albumArtBlob,
+        artist: artist
+      };
+
+      return new Promise(resolve => {
+        const tx = db.transaction("songs", "readwrite");
+        tx.objectStore("songs").add(song).onsuccess = e => resolve(e.target.result);
+      });
+    }
+
+    async function clearDB() {
+      return new Promise(resolve => {
+        const tx = db.transaction(["songs", "playlists"], "readwrite");
+        tx.objectStore("songs").clear();
+        tx.objectStore("playlists").clear();
+        tx.oncomplete = resolve;
+      });
+    }
+
+    async function fullReset() {
+      if (!confirm("【重要】本当にすべてのデータを完全に削除しますか？\n\n・ライブラリ内の全曲（最大300曲）\n・作成したすべてのプレイリスト\n・すべての設定情報\n\nこの操作は取り消せません。")) return;
+
+      try {
+        await clearDB();
+        alert("すべてのデータを削除しました。\nページをリロードします。");
+        setTimeout(() => location.reload(), 800);
+      } catch (e) {
+        console.error("フルリセットエラー:", e);
+        location.reload();
+      }
+    }
+
+    const audio = new Audio();
+    let audioCtx, source, analyser, filters = [], currentSong = null, playlistSongs = [], currentIndex = -1;
+    let isShuffle = false, repeatMode = 0;
+
+    function initAudioContext() {
+      if (audioCtx) return;
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      const freqs = [60,250,1000,4000,16000];
+      filters = freqs.map(f => {
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'peaking'; filter.frequency.value = f; filter.Q.value = 1.4; filter.gain.value = 0;
+        return filter;
+      });
+      audio.onplay = () => {
+        if (!source) {
+          source = audioCtx.createMediaElementSource(audio);
+          let node = source;
+          filters.forEach(f => node = node.connect(f));
+          node.connect(analyser);
+          analyser.connect(audioCtx.destination);
+        }
+      };
+    }
+
+    function updateEQ(band, gain) {
+      filters[band].gain.value = parseFloat(gain);
+      document.getElementById(`val-${[60,250,1000,4000,16000][band]}`).textContent = gain + " dB";
+    }
+
+    const miniCanvas = document.getElementById("mini-visualizer");
+    const miniCtx = miniCanvas.getContext("2d");
+    let miniAnimationId;
+
+    function drawMiniVisualizer() {
+      if (!analyser) { miniAnimationId = requestAnimationFrame(drawMiniVisualizer); return; }
+      const bufferLength = analyser.frequencyBinCount;
+      const dataArray = new Uint8Array(bufferLength);
+      analyser.getByteFrequencyData(dataArray);
+
+      miniCtx.fillStyle = "#18181b";
+      miniCtx.fillRect(0, 0, miniCanvas.width, miniCanvas.height);
+
+      const barWidth = miniCanvas.width / bufferLength * 1.25;
+      let x = 0;
+      for (let i = 0; i < bufferLength; i++) {
+        const barHeight = (dataArray[i] / 255) * miniCanvas.height * 0.78;
+        miniCtx.fillStyle = `hsl(${i * 3 + 260}, 90%, 65%)`;
+        miniCtx.fillRect(x, miniCanvas.height - barHeight, barWidth, barHeight);
+        x += barWidth + 1.8;
+      }
+      miniAnimationId = requestAnimationFrame(drawMiniVisualizer);
+    }
+
+    let allSongs = [], allPlaylists = [], currentView = "library", currentPlaylistName = "";
+
+    function getPlaylistsForSong(songId) {
+      return allPlaylists.filter(p => p.songIds && p.songIds.includes(songId)).map(p => p.name);
+    }
+
+    function updateSongCounter() {
+      const count = allSongs.length;
+      const percent = Math.min((count / MAX_SONGS) * 100, 100);
+      document.getElementById("song-gauge").style.width = percent + "%";
+      document.getElementById("song-count").textContent = `${count} / ${MAX_SONGS}`;
+    }
+
+    async function loadData() {
+      allSongs = await getAll("songs");
+      allPlaylists = await getAll("playlists");
+      renderPlaylistList();
+      showLibrary();
+      updateSongCounter();
+    }
+
+    function renderPlaylistList() {
+      let html = "";
+      allPlaylists.forEach(p => {
+        html += `<div class="group flex items-center justify-between px-4 py-2 hover:bg-zinc-800 rounded-xl cursor-pointer" onclick="openPlaylist(${p.id})">
+          <span class="text-sm">${p.name}</span>
+          <button onclick="event.stopImmediatePropagation(); deletePlaylist(${p.id});" class="opacity-0 group-hover:opacity-100 text-red-500 hover:text-red-400"><i class="fa-solid fa-trash"></i></button>
+        </div>`;
+      });
+      document.getElementById("playlist-list").innerHTML = html;
+    }
+
+    function downloadSong(songId) {
+      const song = allSongs.find(s => s.id === songId);
+      if (!song) return;
+      const url = URL.createObjectURL(song.blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = song.fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function renderTrackList(tracks, title) {
+      const count = tracks.length;
+      let headerHTML = `
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-3xl font-bold tracking-tight">${title}</h2>
+            <p class="text-zinc-400">${count} 曲</p>
+          </div>
+          ${currentView === "playlist" ? `<button onclick="showLibrary()" class="flex items-center gap-2 px-5 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-2xl text-sm"><i class="fa-solid fa-arrow-left"></i> ライブラリに戻る</button>` : ''}
+        </div>`;
+      document.getElementById("track-header").innerHTML = headerHTML;
+
+      let listHTML = `<div class="space-y-1">`;
+      tracks.forEach((song, i) => {
+        const min = Math.floor(song.duration / 60);
+        const sec = (song.duration % 60).toString().padStart(2, '0');
+        const playlists = currentView === "library" ? getPlaylistsForSong(song.id) : [];
+        let tagHTML = playlists.length ? `<div class="flex gap-1 overflow-x-auto playlist-tags max-w-[320px] mt-1">` + playlists.map(name => `<span class="inline-block px-3 py-0.5 text-[10px] bg-zinc-800 text-zinc-300 rounded-full whitespace-nowrap">${name}</span>`).join('') + `</div>` : '';
+
+        listHTML += `
+          <div onclick="playTrackFromList(${i})" class="group flex items-center gap-4 px-4 py-4 hover:bg-zinc-800 rounded-2xl cursor-pointer">
+            <div class="w-10 h-10 bg-zinc-700 rounded-xl flex-shrink-0 flex items-center justify-center text-xl overflow-hidden">
+              ${song.albumArtBlob ? `<img src="${URL.createObjectURL(song.albumArtBlob)}" class="w-full h-full object-cover">` : '♪'}
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="font-medium truncate">${song.displayName || song.fileName}</div>
+              ${tagHTML}
+            </div>
+            <div class="text-sm text-zinc-400">${min}:${sec}</div>
+            <button onclick="event.stopImmediatePropagation(); editSongName(${song.id});" class="opacity-0 group-hover:opacity-100 p-2 hover:bg-zinc-700 rounded-xl"><i class="fa-solid fa-pen"></i></button>
+            <button onclick="event.stopImmediatePropagation(); downloadSong(${song.id});" class="opacity-0 group-hover:opacity-100 p-2 hover:bg-violet-600 rounded-xl"><i class="fa-solid fa-download"></i></button>
+            <button onclick="event.stopImmediatePropagation(); ${currentView === 'playlist' ? `deleteSongFromPlaylist(${i})` : `deleteSongFromLibrary(${song.id})`};" class="opacity-0 group-hover:opacity-100 p-2 hover:bg-red-600 rounded-xl"><i class="fa-solid fa-trash"></i></button>
+            <button onclick="event.stopImmediatePropagation(); showAddToPlaylistModal(${song.id});" class="opacity-0 group-hover:opacity-100 p-2 hover:bg-zinc-700 rounded-xl"><i class="fa-solid fa-ellipsis-vertical"></i></button>
+          </div>`;
+      });
+      listHTML += `</div>`;
+      document.getElementById("track-list").innerHTML = listHTML;
+    }
+
+    function showLibrary() {
+      currentView = "library";
+      currentPlaylistName = "";
+      renderTrackList(allSongs, "ライブラリ");
+    }
+
+    function showPlaylists() {
+      currentView = "playlists";
+      currentPlaylistName = "";
+      let html = `
+        <div class="mb-6">
+          <h2 class="text-3xl font-bold tracking-tight">すべてのプレイリスト</h2>
+          <p class="text-zinc-400 text-sm">${allPlaylists.length} 件</p>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-6">`;
+      allPlaylists.forEach(p => {
+        html += `<div onclick="openPlaylist(${p.id})" class="bg-zinc-800 hover:bg-zinc-700 rounded-3xl p-6 cursor-pointer relative group">
+          <div class="text-4xl mb-4">📜</div>
+          <div class="font-semibold text-lg">${p.name}</div>
+          <div class="text-xs text-zinc-400">${p.songIds ? p.songIds.length : 0} 曲</div>
+          <button onclick="event.stopImmediatePropagation(); deletePlaylist(${p.id});" class="absolute top-4 right-4 opacity-0 group-hover:opacity-100 text-red-500 hover:text-red-400"><i class="fa-solid fa-trash"></i></button>
+        </div>`;
+      });
+      html += `</div>`;
+      document.getElementById("track-header").innerHTML = '';
+      document.getElementById("track-list").innerHTML = html;
+    }
+
+    async function openPlaylist(id) {
+      const playlist = allPlaylists.find(p => p.id === id);
+      if (!playlist) return;
+      currentPlaylistName = playlist.name;
+      playlistSongs = allSongs.filter(s => playlist.songIds && playlist.songIds.includes(s.id));
+      currentIndex = -1;
+      currentView = "playlist";
+      renderTrackList(playlistSongs, playlist.name);
+    }
+
+    function filterTracks() {
+      const term = document.getElementById("search").value.toLowerCase().trim();
+      if (!term) {
+        if (currentView === "library") renderTrackList(allSongs, "ライブラリ");
+        else if (currentView === "playlist") renderTrackList(playlistSongs, currentPlaylistName);
+        return;
+      }
+      let filtered = [];
+      if (currentView === "library") {
+        filtered = allSongs.filter(s => (s.displayName || s.fileName).toLowerCase().includes(term));
+        renderTrackList(filtered, "ライブラリ");
+      } else if (currentView === "playlist") {
+        filtered = playlistSongs.filter(s => (s.displayName || s.fileName).toLowerCase().includes(term));
+        renderTrackList(filtered, currentPlaylistName);
+      }
+    }
+
+    async function editSongName(songId) {
+      const song = allSongs.find(s => s.id === songId);
+      if (!song) return;
+      const newName = prompt("新しい曲名を入力してください", song.displayName || song.fileName);
+      if (!newName || newName === (song.displayName || song.fileName)) return;
+      song.displayName = newName;
+      const tx = db.transaction("songs", "readwrite");
+      tx.objectStore("songs").put(song);
+      allSongs = await getAll("songs");
+      if (currentView === "playlist") playlistSongs = playlistSongs.map(s => s.id === songId ? {...s, displayName: newName} : s);
+      renderTrackList(currentView === "library" ? allSongs : playlistSongs, currentView === "library" ? "ライブラリ" : currentPlaylistName);
+      updateSongCounter();
+    }
+
+    async function deleteSongFromLibrary(songId) {
+      if (!confirm("この曲をライブラリから完全に削除しますか？")) return;
+      const tx = db.transaction("songs", "readwrite");
+      tx.objectStore("songs").delete(songId);
+      allPlaylists.forEach(p => { if (p.songIds) p.songIds = p.songIds.filter(id => id !== songId); });
+      const tx2 = db.transaction("playlists", "readwrite");
+      allPlaylists.forEach(p => tx2.objectStore("playlists").put(p));
+      allSongs = await getAll("songs");
+      allPlaylists = await getAll("playlists");
+      renderPlaylistList();
+      showLibrary();
+      updateSongCounter();
+    }
+
+    async function deleteSongFromPlaylist(index) {
+      if (!confirm("このプレイリストから曲を削除しますか？")) return;
+      const songId = playlistSongs[index].id;
+      const playlist = allPlaylists.find(p => p.songIds && p.songIds.includes(songId));
+      if (playlist) {
+        playlist.songIds = playlist.songIds.filter(id => id !== songId);
+        const tx = db.transaction("playlists", "readwrite");
+        tx.objectStore("playlists").put(playlist);
+      }
+      playlistSongs.splice(index, 1);
+      renderTrackList(playlistSongs, currentPlaylistName);
+    }
+
+    async function deletePlaylist(id) {
+      if (!confirm("このプレイリストを削除しますか？")) return;
+      const tx = db.transaction("playlists", "readwrite");
+      tx.objectStore("playlists").delete(id);
+      allPlaylists = await getAll("playlists");
+      renderPlaylistList();
+      if (currentView === "playlist") showLibrary();
+    }
+
+    async function createPlaylist() {
+      const name = prompt("プレイリスト名を入力してください");
+      if (!name) return;
+      const tx = db.transaction("playlists", "readwrite");
+      const id = await new Promise(r => tx.objectStore("playlists").add({name, songIds: []}).onsuccess = e => r(e.target.result));
+      allPlaylists = await getAll("playlists");
+      renderPlaylistList();
+      openPlaylist(id);
+    }
+
+    function showAddToPlaylistModal(songId) {
+      const container = document.getElementById("playlist-options");
+      container.innerHTML = "";
+      allPlaylists.forEach(p => {
+        const div = document.createElement("div");
+        div.className = "px-4 py-3 hover:bg-zinc-800 rounded-2xl cursor-pointer flex items-center gap-3";
+        div.innerHTML = `<span class="text-xl">📜</span><span>${p.name}</span>`;
+        div.onclick = () => addSongToPlaylist(songId, p.id);
+        container.appendChild(div);
+      });
+      document.getElementById("add-to-playlist-modal").classList.remove("hidden");
+    }
+
+    function closeAddModal() {
+      document.getElementById("add-to-playlist-modal").classList.add("hidden");
+    }
+
+    async function addSongToPlaylist(songId, playlistId) {
+      const playlist = allPlaylists.find(p => p.id === playlistId);
+      if (!playlist.songIds) playlist.songIds = [];
+      if (!playlist.songIds.includes(songId)) {
+        playlist.songIds.push(songId);
+        const tx = db.transaction("playlists", "readwrite");
+        tx.objectStore("playlists").put(playlist);
+        alert(`「${playlist.name}」に追加しました`);
+      } else alert("すでに追加済みです");
+      closeAddModal();
+    }
+
+    function playTrackFromList(index) {
+      playlistSongs = currentView === "library" ? allSongs : playlistSongs;
+      currentIndex = index;
+      currentSong = playlistSongs[index];
+      const url = URL.createObjectURL(currentSong.blob);
+      audio.src = url;
+      initAudioContext();
+      audio.play();
+      updateNowPlaying();
+      document.getElementById("play-btn").innerHTML = `<i class="fa-solid fa-pause"></i>`;
+      if (miniAnimationId) cancelAnimationFrame(miniAnimationId);
+      drawMiniVisualizer();
+    }
+
+    function updateNowPlaying() {
+      if (!currentSong) return;
+      document.getElementById("now-title").textContent = currentSong.displayName || currentSong.fileName;
+      document.getElementById("now-artist").textContent = currentSong.artist || "";
+
+      const img = document.getElementById("now-art-img");
+      const defaultIcon = document.getElementById("now-art-default");
+      if (currentSong.albumArtBlob) {
+        img.src = URL.createObjectURL(currentSong.albumArtBlob);
+        img.classList.remove("hidden");
+        defaultIcon.classList.add("hidden");
+      } else {
+        img.classList.add("hidden");
+        defaultIcon.classList.remove("hidden");
+      }
+    }
+
+    function showLargeArtwork() {
+      if (!currentSong) return;
+      const modal = document.getElementById("large-art-modal");
+      const img = document.getElementById("large-art-img");
+      const titleEl = document.getElementById("large-title");
+      const artistEl = document.getElementById("large-artist");
+
+      if (currentSong.albumArtBlob) {
+        img.src = URL.createObjectURL(currentSong.albumArtBlob);
+        img.classList.remove("hidden");
+      } else {
+        img.classList.add("hidden");
+      }
+
+      titleEl.textContent = currentSong.displayName || currentSong.fileName;
+      artistEl.textContent = currentSong.artist || "";
+
+      modal.classList.remove("hidden");
+    }
+
+    function closeLargeArtwork() {
+      document.getElementById("large-art-modal").classList.add("hidden");
+    }
+
+    function togglePlay() {
+      if (audio.paused) { audio.play(); document.getElementById("play-btn").innerHTML = `<i class="fa-solid fa-pause"></i>`; }
+      else { audio.pause(); document.getElementById("play-btn").innerHTML = `<i class="fa-solid fa-play"></i>`; }
+    }
+
+    function nextTrack() {
+      if (currentIndex < playlistSongs.length - 1) playTrackFromList(currentIndex + 1);
+      else if (repeatMode === 2) playTrackFromList(0);
+    }
+
+    function prevTrack() {
+      if (currentIndex > 0) playTrackFromList(currentIndex - 1);
+    }
+
+    function toggleShuffle() { isShuffle = !isShuffle; document.getElementById("shuffle-btn").style.color = isShuffle ? "#a78bfa" : ""; }
+
+    function toggleRepeat() {
+      repeatMode = (repeatMode + 1) % 3;
+      const el = document.getElementById("repeat-btn");
+      el.style.color = repeatMode ? "#a78bfa" : "";
+      el.innerHTML = repeatMode === 1 ? `<i class="fa-solid fa-repeat"></i><sup>1</sup>` : `<i class="fa-solid fa-repeat"></i>`;
+    }
+
+    function seekTo(percent) { audio.currentTime = (audio.duration * percent) / 100; }
+    function setVolume(v) { audio.volume = v / 100; }
+    function toggleEQModal() { document.getElementById("eq-modal").classList.toggle("hidden"); }
+
+    function blobToBase64(blob) {
+      return new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function addToStore(storeName, item) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readwrite");
+        const req = tx.objectStore(storeName).add(item);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function exportDB() {
+      try {
+        console.log("エクスポート開始...");
+        const songs = await getAll("songs");
+        const playlists = await getAll("playlists");
+
+        const serialized = await Promise.all(songs.map(async s => {
+          const obj = {...s};
+          obj.blob = await blobToBase64(s.blob);
+          if (s.albumArtBlob) obj.albumArtBlob = await blobToBase64(s.albumArtBlob);
+          return obj;
+        }));
+
+        const data = { 
+          songs: serialized, 
+          playlists,
+          version: 1,
+          exportedAt: new Date().toISOString()
+        };
+
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `LocalGroove_Backup_${new Date().toISOString().slice(0,10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+
+        console.log(`✅ エクスポート完了: ${songs.length}曲 / ${playlists.length}プレイリスト`);
+        alert("エクスポートが完了しました！");
+      } catch (e) {
+        console.error("エクスポート失敗:", e);
+        alert("エクスポートに失敗しました: " + e.message);
+      }
+    }
+
+    async function importDB(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      if (!confirm("現在のすべてのデータを削除して、このJSONバックアップを復元しますか？\n\n※音楽ファイル数が多い場合、処理に時間がかかります。")) {
+        e.target.value = '';
+        return;
+      }
+
+      try {
+        console.log("インポート開始...");
+        document.getElementById("importFile").disabled = true;
+
+        await clearDB();
+        await new Promise(r => setTimeout(r, 100));
+
+        const text = await file.text();
+        const data = JSON.parse(text);
+
+        const idMap = {};
+
+        console.log(`${data.songs?.length || 0} 曲をインポート中...`);
+        for (let s of (data.songs || [])) {
+          const oldId = s.id;
+
+          const blobRes = await fetch(s.blob);
+          const blob = await blobRes.blob();
+
+          let albumArtBlob = null;
+          if (s.albumArtBlob) {
+            const artRes = await fetch(s.albumArtBlob);
+            albumArtBlob = await artRes.blob();
+          }
+
+          delete s.id;
+          s.blob = blob;
+          s.albumArtBlob = albumArtBlob;
+
+          const newId = await addToStore("songs", s);
+          idMap[oldId] = newId;
+        }
+
+        console.log(`${data.playlists?.length || 0} プレイリストをインポート中...`);
+        for (let p of (data.playlists || [])) {
+          if (p.songIds) {
+            p.songIds = p.songIds.map(old => idMap[old] || old);
+          }
+          delete p.id;
+          await addToStore("playlists", p);
+        }
+
+        console.log("✅ インポート完了");
+        alert("JSONインポートが正常に完了しました！");
+        setTimeout(() => location.reload(), 800);
+
+      } catch (err) {
+        console.error("インポートエラー:", err);
+        alert("インポートに失敗しました。\n" + err.message + "\n\nコンソールを確認してください。");
+      } finally {
+        document.getElementById("importFile").disabled = false;
+        e.target.value = '';
+      }
+    }
+
+    function showHelp() {
+      document.getElementById("help-modal").classList.remove("hidden");
+    }
+
+    function closeHelp() {
+      document.getElementById("help-modal").classList.add("hidden");
+    }
+
+    document.addEventListener("dragover", e => e.preventDefault());
+    document.addEventListener("drop", async e => {
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith("audio/"));
+      if (files.length === 0) return;
+      if (allSongs.length + files.length > MAX_SONGS) {
+        alert(`現在の曲数: ${allSongs.length} / ${MAX_SONGS}\n\n追加しようとしている曲数: ${files.length}\n合計で ${allSongs.length + files.length} 曲になり、最大制限を超えます。\n\n追加できません。`);
+        return;
+      }
+      for (let f of files) await addSong(f);
+      allSongs = await getAll("songs");
+      showLibrary();
+      updateSongCounter();
+    });
+
+    audio.ontimeupdate = () => {
+      const percent = (audio.currentTime / audio.duration) * 100 || 0;
+      document.getElementById("progress").value = percent;
+      document.getElementById("current-time").textContent = formatTime(audio.currentTime);
+      document.getElementById("duration").textContent = formatTime(audio.duration);
+    };
+    audio.onended = () => { if (repeatMode === 1) audio.play(); else nextTrack(); };
+
+    function formatTime(sec) {
+      if (!sec || isNaN(sec)) return "0:00";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${s.toString().padStart(2,"0")}`;
+    }
+
+    async function init() {
+      await openDB();
+      await loadData();
+      console.log("%c✅ LocalGroove v2.9 完全版（サンプルJSON通常リンク）起動完了！", "color:#a78bfa; font-size:16px");
+    }
+    window.onload = init;
+  </script>
+</body>
+</html>
